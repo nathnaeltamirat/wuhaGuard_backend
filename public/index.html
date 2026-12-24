@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WuhaGuard Admin</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <div class="brand"><span class="mark">W</span><div>WuhaGuard<small>Store management</small></div></div>
+      <nav id="nav" aria-label="Admin navigation">
+        <button data-page="orders">Orders</button>
+        <button data-page="devices">Devices</button>
+        <button data-page="payments">Payment methods</button>
+        <button data-page="settings">Settings</button>
+      </nav>
+      <div class="side-bottom"><a href="/docs/">API documentation ↗</a><button id="logout" hidden>Sign out</button></div>
+    </aside>
+    <main>
+      <header><span>ADMIN WORKSPACE</span><span class="online">● &nbsp; WuhaGuard</span></header>
+      <section id="login" class="login-card">
+        <p class="eyebrow">SECURE ACCESS</p><h1>Admin sign in</h1>
+        <p id="file-warning" class="muted" hidden>Start the backend with <strong>start-admin.cmd</strong>, then open <a href="http://127.0.0.1:3001/admin-ui/">the hosted admin console</a>.</p>
+        <p class="muted">Sign in to manage store orders and inventory.</p>
+        <form id="login-form">
+          <label>Email<input name="email" type="email" autocomplete="username" required></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+          <button class="primary">Sign in</button>
+        </form>
+      </section>
+      <section id="content" hidden></section>
+      <div id="notice" role="alert" hidden></div>
+    </main>
+  </div>
+  <dialog id="dialog"><div class="dialog-head"><h2 id="dialog-title"></h2><button id="close" aria-label="Close dialog">✕</button></div><div id="dialog-body"></div></dialog>
+</body>
+</html>

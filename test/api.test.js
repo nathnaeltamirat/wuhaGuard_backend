@@ -1,0 +1,85 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const request = require('supertest');
+const bcrypt = require('bcryptjs');
+const { PrismaClient } = require('@prisma/client');
+const { createApp } = require('../src/app');
+let dir, prisma, api, token;
+const secret = 'test-only-secret-with-at-least-32-characters';
+const device = { size: '1/2 inch', sizeInches: 0.5, price: 13600, quantity: 3, status: 'available' };
+const payment = { name: 'Telebirr', accountNumber: '0900000000', accountHolderName: 'Test Holder' };
+const settings = { deliveryFee: 300, pickupLocation: 'Campus lab', telegramUsername: 'test_telegram' };
+const auth = req => req.set('Authorization', 'Bearer ' + token);
+before(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wuha-test-'));
+  const file = path.join(dir, 'test.db');
+  await fs.writeFile(file, '');
+  prisma = new PrismaClient({ datasourceUrl: 'file:' + file.replace(/\\/g, '/') });
+  const sql = await fs.readFile(path.join(__dirname, '../prisma/migrations/20261224000000_init/migration.sql'), 'utf8');
+  for (const statement of sql.split(';').map(s => s.trim()).filter(Boolean)) await prisma.$executeRawUnsafe(statement);
+  await prisma.admin.create({ data: { email: 'admin@example.com', passwordHash: await bcrypt.hash('test-password-123', 4) } });
+  await prisma.settings.create({ data: { id: 'store', ...settings } });
+  api = request(createApp(prisma, secret));
+});
+after(async () => {
+  if (prisma) await prisma.$disconnect();
+  if (dir) await fs.rm(dir, { recursive: true, force: true });
+});
+test('store and admin API lifecycle', async () => {
+  await api.get('/api/v1/admin/devices').expect(401);
+  await api.post('/api/v1/admin/login').send({ email: 'admin@example.com', password: 'wrong' }).expect(401);
+  const login = await api.post('/api/v1/admin/login').send({ email: 'admin@example.com', password: 'test-password-123' }).expect(200);
+  token = login.body.token;
+  assert.ok(token && login.body.expiresAt);
+  const d = (await auth(api.post('/api/v1/admin/devices')).send(device).expect(201)).body;
+  const p = (await auth(api.post('/api/v1/admin/payment-methods')).send(payment).expect(201)).body;
+  assert.equal((await api.get('/api/v1/devices').expect(200)).body.devices[0].inStock, true);
+  assert.equal((await api.get('/api/v1/payment-methods').expect(200)).body.paymentMethods[0].id, p.id);
+  assert.deepEqual((await api.get('/api/v1/settings').expect(200)).body, settings);
+  await auth(api.get('/api/v1/admin/devices')).expect(200);
+  await auth(api.put('/api/v1/admin/settings')).send({ ...settings, deliveryFee: 400 }).expect(200);
+  const body = { deviceId: d.id, quantity: 2, fulfilment: 'delivery',
+    customer: { fullName: 'Abebe Kebede', phone: '0911000000', telegramUsername: 'abebe' },
+    address: { city: 'Addis Ababa', details: 'Bole' }, pickupDate: null, installationHelp: false,
+    paymentMethodId: p.id, note: '' };
+  await api.post('/api/v1/orders').send({ ...body, total: 1 }).expect(400);
+  const created = (await api.post('/api/v1/orders').send(body).expect(201)).body;
+  assert.equal(created.total, 27600);
+  const number = created.orderNumber;
+  await api.post('/api/v1/orders/track').send({ orderNumber: number, phone: '0911000001' }).expect(404);
+  const track = (await api.post('/api/v1/orders/track').send({ orderNumber: number, phone: body.customer.phone }).expect(200)).body;
+  assert.equal(track.history[0].status, 'pending_verification');
+  const list = (await auth(api.get('/api/v1/admin/orders?search=0911&status=pending_verification&page=1&limit=20')).expect(200)).body;
+  assert.equal(list.orders.length, 1);
+  assert.equal(list.counts.pending_verification, 1);
+  const statusUrl = '/api/v1/admin/orders/' + number + '/status';
+  await auth(api.patch(statusUrl)).send({ status: 'completed' }).expect(409);
+  await auth(api.patch(statusUrl)).send({ status: 'confirmed' }).expect(200);
+  assert.equal((await prisma.device.findUnique({ where: { id: d.id } })).quantity, 1);
+  await auth(api.delete('/api/v1/admin/devices/' + d.id)).expect(409);
+  await api.post('/api/v1/orders').send(body).expect(409);
+  await auth(api.put('/api/v1/admin/payment-methods/' + p.id)).send({ ...payment, accountNumber: '12345' }).expect(200);
+  await auth(api.put('/api/v1/admin/devices/' + d.id)).send({ ...device, size: 'Updated size', quantity: 1 }).expect(200);
+  const detail = (await auth(api.get('/api/v1/admin/orders/' + number)).expect(200)).body;
+  assert.equal(detail.size, device.size);
+  assert.equal(detail.paymentMethod.accountNumber, payment.accountNumber);
+  await auth(api.patch(statusUrl)).send({ status: 'ready_for_pickup' }).expect(409);
+  await auth(api.patch(statusUrl)).send({ status: 'out_for_delivery' }).expect(200);
+  await auth(api.patch(statusUrl)).send({ status: 'cancelled' }).expect(200);
+  assert.equal((await prisma.device.findUnique({ where: { id: d.id } })).quantity, 3);
+  await auth(api.patch(statusUrl)).send({ status: 'confirmed' }).expect(409);
+  const pickup = { ...body, fulfilment: 'pickup', address: null, pickupDate: '2027-01-05', quantity: 1 };
+  const second = (await api.post('/api/v1/orders').send(pickup).expect(201)).body;
+  assert.equal(second.deliveryFee, 0);
+  const secondUrl = '/api/v1/admin/orders/' + second.orderNumber + '/status';
+  for (const status of ['confirmed', 'ready_for_pickup', 'completed'])
+    await auth(api.patch(secondUrl)).send({ status }).expect(200);
+  await auth(api.delete('/api/v1/admin/devices/' + d.id)).expect(204);
+  await auth(api.delete('/api/v1/admin/payment-methods/' + p.id)).expect(204);
+  await auth(api.get('/api/v1/admin/orders/' + number)).expect(200);
+  await api.get('/docs/').expect(200);
+  assert.equal(Object.values((await api.get('/openapi.json').expect(200)).body.paths).reduce((n, p) => n + Object.keys(p).length, 0), 17);
+});

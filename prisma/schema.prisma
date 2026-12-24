@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Admin {
+  id           String @id @default(cuid())
+  email        String @unique
+  passwordHash String @map("password_hash")
+  @@map("admins")
+}
+
+model Device {
+  id         String @id @default(cuid())
+  size       String
+  sizeInches Float  @map("size_inches")
+  price      Int?
+  quantity   Int
+  status     String
+  @@map("devices")
+}
+
+model PaymentMethod {
+  id                String @id @default(cuid())
+  name              String
+  accountNumber     String @map("account_number")
+  accountHolderName String @map("account_holder_name")
+  @@map("payment_methods")
+}
+
+model Settings {
+  id               String @id
+  deliveryFee      Int    @map("delivery_fee")
+  pickupLocation   String @map("pickup_location")
+  telegramUsername String @map("telegram_username")
+  @@map("settings")
+}
+
+model Order {
+  orderNumber        String   @id @map("order_number")
+  customerName       String   @map("customer_name")
+  phone              String
+  telegramUsername   String?  @map("telegram_username")
+  fulfilment         String
+  city               String?
+  addressDetails     String?  @map("address_details")
+  pickupDate         String?  @map("pickup_date")
+  installationHelp   Boolean  @map("installation_help")
+  deviceId           String   @map("device_id")
+  size               String
+  sizeInches         Float    @map("size_inches")
+  quantity           Int
+  unitPrice          Int      @map("unit_price")
+  deliveryFee        Int      @map("delivery_fee")
+  total              Int
+  paymentMethodName  String   @map("payment_method_name")
+  accountNumber      String   @map("account_number")
+  accountHolderName  String   @map("account_holder_name")
+  note               String   @default("")
+  status             String
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+  history            OrderHistory[]
+  @@index([createdAt])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderHistory {
+  id          String   @id @default(cuid())
+  orderNumber String   @map("order_number")
+  status      String
+  at          DateTime @default(now())
+  order       Order    @relation(fields: [orderNumber], references: [orderNumber], onDelete: Cascade)
+  @@index([orderNumber, at])
+  @@map("order_history")
+}
